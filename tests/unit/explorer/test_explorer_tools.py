@@ -1090,6 +1090,21 @@ def test_generate_click_selectors_orders_data_testid_first():
     assert any('button:has-text("Save offer")' in s for s in chain)
 
 
+def test_generate_click_selectors_tries_the_exact_name_before_partial_text():
+    from knarr.explorer.explorer_tools import _generate_click_selectors
+
+    chain = _generate_click_selectors("Add")
+    partial = chain.index('button:has-text("Add")')
+    for role in ("button", "link", "tab"):
+        assert chain.index(rf"role={role}[name=/^\s*Add\s*$/i]") < partial
+
+
+def test_exact_name_regex_escapes_the_target():
+    from knarr.explorer.explorer_tools import _exact_name_regex
+
+    assert _exact_name_regex(" Save /  Cancel (2)? ") == r"/^\s*Save\s+\/\s+Cancel\s+\(2\)\?\s*$/i"
+
+
 def test_generate_click_selectors_handles_special_chars():
     from knarr.explorer.explorer_tools import _generate_click_selectors
 

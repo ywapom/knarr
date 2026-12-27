@@ -2058,8 +2058,8 @@ def _click_target(page: Any, target: str) -> Dict[str, Any]:
     """Fuzzy click adapter.
 
     Test pages register ``_knarr_click(target) -> dict``. Production
-    runs build a candidate-selector chain — data-testid, role-button,
-    text-content, role-link — and walk it with ``_find_first_visible``
+    runs build a candidate-selector chain — data-testid, exact name,
+    partial text — and walk it with ``_find_first_visible``
     so the first visible match wins. ``fallback_used`` is True iff the
     winning selector wasn't the first one in the chain — pattern miner
     uses that signal to flag selector-fragility sites for the eventual
@@ -2132,6 +2132,10 @@ def _generate_click_selectors(target: str) -> List[str]:
     ``data-testid`` attribute when present — that's the most stable
     selector shape and we want to record clean ``fallback_used=False``
     when it works.
+
+    A control named exactly ``target`` comes before one that only contains
+    it: ``:has-text`` matches substrings, so "Add" would otherwise click an
+    "Add list" button that is earlier on the page.
     """
     slug = _slug_for_selector(target)
     chain: List[str] = []
@@ -2140,6 +2144,8 @@ def _generate_click_selectors(target: str) -> List[str]:
             f'[data-testid="{slug}"]',
             f'[data-test="{slug}"]',
         ])
+    name = _exact_name_regex(target)
+    chain.extend(f"role={role}[name={name}]" for role in ("button", "link", "tab"))
     chain.extend([
         f'button:has-text("{target}")',
         f'[role="button"]:has-text("{target}")',
@@ -2150,6 +2156,15 @@ def _generate_click_selectors(target: str) -> List[str]:
     if slug:
         chain.append(f'[data-testid*="{slug}"]')
     return chain
+
+
+def _exact_name_regex(target: str) -> str:
+    """A ``/regex/i`` for Playwright's role selector that matches the whole name.
+
+    Ignores case and spacing, as ``:has-text`` does.
+    """
+    words = (re.sub(r"[\\^$.*+?()\[\]{}|/]", r"\\\g<0>", word) for word in target.split())
+    return rf"/^\s*{r'\s+'.join(words)}\s*$/i"
 
 
 def _slug_for_selector(target: str) -> str:
