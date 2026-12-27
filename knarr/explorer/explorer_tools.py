@@ -668,7 +668,8 @@ def build_explorer_functions(
             args={"target": target},
             text_for_denial=target,
             simulator=lambda: {"would_have": {"target": target}},
-            real=lambda: _click_target(context.page, target),
+            real=lambda: _click_target(
+                context.page, target, allowed=context.forbidden_guard.check_text_match),
             success_prefix="clicked",
         )
 
@@ -1908,6 +1909,31 @@ def _without_value(text: Any, value: Any) -> Any:
     return text
 
 
+def _reject_forbidden(
+    context: ExplorerContext, tool_name: str, args: Dict[str, Any], text: str
+) -> str:
+    """Count and record a forbidden action, and tell the model it was refused."""
+    crossed = context.forbidden_guard.record_violation("text_match", text)
+    context.trace.record(
+        turn=context.turn,
+        tool=tool_name,
+        args=_loggable_args(tool_name, args),
+        result={
+            "success": False,
+            "reason": "forbidden_text_match",
+            "target": text,
+            "violations": context.forbidden_guard.violations,
+        },
+        ts_ms=context.now_ms(),
+    )
+    if crossed:
+        context.signal_terminal("forbidden_action_violations_exceeded")
+    return (
+        f"rejected: forbidden_text_match target={text!r}. "
+        f"That action is on the forbidden list."
+    )
+
+
 def _execute_action(
     context: ExplorerContext,
     *,
@@ -1927,25 +1953,7 @@ def _execute_action(
     if text_for_denial is not None and not context.forbidden_guard.check_text_match(
         text_for_denial
     ):
-        crossed = context.forbidden_guard.record_violation("text_match", text_for_denial)
-        context.trace.record(
-            turn=context.turn,
-            tool=tool_name,
-            args=_loggable_args(tool_name, args),
-            result={
-                "success": False,
-                "reason": "forbidden_text_match",
-                "target": text_for_denial,
-                "violations": context.forbidden_guard.violations,
-            },
-            ts_ms=context.now_ms(),
-        )
-        if crossed:
-            context.signal_terminal("forbidden_action_violations_exceeded")
-        return (
-            f"rejected: forbidden_text_match target={text_for_denial!r}. "
-            f"That action is on the forbidden list."
-        )
+        return _reject_forbidden(context, tool_name, args, text_for_denial)
 
     if context.read_only:
         simulated = simulator()
@@ -1962,6 +1970,9 @@ def _execute_action(
         outcome = real() or {}
     except Exception as exc:
         outcome = {"success": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    if outcome.get("forbidden_text"):
+        return _reject_forbidden(context, tool_name, args, outcome["forbidden_text"])
 
     success = bool(outcome.get("success"))
     result: Dict[str, Any] = {"success": success}
@@ -2054,7 +2065,23 @@ def _find_first_visible(
     return None, None
 
 
-def _click_target(page: Any, target: str) -> Dict[str, Any]:
+# What the control under a click is called. The text engine can match a <span> inside
+# a button, so this looks up to the control itself. Only a button's value is part of its
+# name: a text field's value is what the user typed, and it must not reach the trace.
+_CONTROL_NAME_JS = """el => {
+  const roles = ['button', 'link', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
+                 'option', 'checkbox', 'radio', 'switch'];
+  const controls = ['button', 'a', 'summary', 'label', 'input', ...roles.map(r => `[role="${r}"]`)];
+  const control = el.closest(controls.join(',')) || el;
+  const isButton = control.matches('input[type=submit], input[type=button], input[type=reset]');
+  return [control.innerText, isButton && control.value, control.getAttribute('aria-label')]
+    .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim();
+}"""
+
+
+def _click_target(
+    page: Any, target: str, allowed: Callable[[str], bool] = lambda name: True
+) -> Dict[str, Any]:
     """Fuzzy click adapter.
 
     Test pages register ``_knarr_click(target) -> dict``. Production
@@ -2068,6 +2095,11 @@ def _click_target(page: Any, target: str) -> Dict[str, Any]:
     An empty or whitespace-only target is refused: ``:has-text("")`` and
     ``get_by_text("")`` match every element, so it would click whatever
     button happens to come first.
+
+    ``allowed`` checks the whole name of the control that was found. The
+    target can be only part of it ("this list" finds "Delete this list"), so
+    checking the target alone would let a forbidden click through. A refused
+    control isn't clicked, and its name is returned as ``forbidden_text``.
     """
     if hasattr(page, "_knarr_click"):
         return dict(page._knarr_click(target))
@@ -2076,23 +2108,21 @@ def _click_target(page: Any, target: str) -> Dict[str, Any]:
     selectors = _generate_click_selectors(target)
     try:
         element, used_selector = _find_first_visible(page, selectors)
-        if element is not None:
-            note = _click_recovering(element)
-            fallback_used = bool(selectors) and used_selector != selectors[0]
-            return {
-                "success": True,
-                "fallback_used": fallback_used,
-                "selector": used_selector,
-                **({"note": note} if note else {}),
-            }
-        # Last-resort: Playwright's text engine matches loosely on
-        # visible text. Counts as fallback because every deterministic
-        # selector missed.
-        note = _click_recovering(page.get_by_text(target, exact=False).first)
+        fallback_used = used_selector != selectors[0]
+        if element is None:
+            # Last-resort: Playwright's text engine matches loosely on
+            # visible text. Counts as fallback because every deterministic
+            # selector missed.
+            element = page.get_by_text(target, exact=False).first
+            used_selector = f"text~={target!r}"
+        name = str(element.evaluate(_CONTROL_NAME_JS, timeout=5000) or "")
+        if not allowed(name):
+            return {"success": False, "forbidden_text": name}
+        note = _click_recovering(element)
         return {
             "success": True,
-            "fallback_used": True,
-            "selector": f"text~={target!r}",
+            "fallback_used": fallback_used,
+            "selector": used_selector,
             **({"note": note} if note else {}),
         }
     except Exception as exc:
