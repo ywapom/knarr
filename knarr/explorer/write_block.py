@@ -53,7 +53,7 @@ Not covered:
   page script; the block notes that a page started a worker, so a run can
   say so;
 - WebTransport and RTCPeerConnection inside workers and sandboxed frames;
-- the requests the browser itself makes for FedCM sign-in;
+- the requests the browser itself makes for FedCM sign-in and email verification;
 - work the server starts on its own.
 """
 
@@ -105,9 +105,10 @@ READ_ONLY_RESOURCE_TYPES = frozenset({
     "WebSocket", "Manifest", "SignedExchange", "Preflight",
 })
 # Sent by the browser itself for an API a page calls (FedCM sign-in posts an ID
-# assertion request to the identity provider). Chrome's Fetch filter rejects
-# these types, so they can't be paused by type: not covered.
-UNFILTERABLE_RESOURCE_TYPES = frozenset({"FedCM"})
+# assertion request to the identity provider; email verification asks the email
+# provider for a token). Chrome's Fetch filter rejects these types, so they
+# can't be paused by type: not covered.
+UNFILTERABLE_RESOURCE_TYPES = frozenset({"FedCM", "EmailVerification"})
 
 # Chromium flags for the browser Knarr launches. SharedWorker and
 # WebSocketStream are switched off in every realm, workers and sandboxed frames

@@ -168,7 +168,7 @@ Some writes can't be blocked this way:
 - Chrome's Reporting API and NEL uploads (`Report-To`, `Reporting-Endpoints`, `NEL`): reports a site asks Chrome to send. The browser sends them itself, in the network service. When a response asks for them, the result warns;
 - WebSocket messages sent from a dedicated Web Worker, which Playwright can't intercept, and WebTransport sessions opened from one. When a page starts a worker, the result warns (once), and the summary lists it under `write_block_gaps`;
 - the same channels in a sandboxed `srcdoc` frame without `allow-same-origin` (`<iframe sandbox="allow-scripts" srcdoc=...>`), which current Chrome gives none of Knarr's page script. When a page embeds one, the result warns;
-- the requests the browser itself makes for FedCM sign-in (federated login prompts), which Chrome doesn't let Knarr pause;
+- the requests the browser itself makes for FedCM sign-in (federated login prompts) and email verification, which Chrome doesn't let Knarr pause;
 - work the server starts on its own.
 
 Very large request bodies are held back, but slowly: Playwright passes every paused request's body through its driver, so a 10 MB text upload stalls the page for about a second and uses about 1.5 GB of memory, and a 20 MB one, or a large body of mostly zero bytes, can end the session at the memory limit. Knarr warns when it holds back a body over 5 MB. The memory limit counts a session's own growth, so one big upload doesn't disable later sessions.
