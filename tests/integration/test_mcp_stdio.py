@@ -50,6 +50,12 @@ PUBLISH_FORM = """<!doctype html><title>Publish</title><body>
 <button onclick="document.getElementById('s').textContent='PUBLISHED LIVE'">Save and Publish</button>
 <p id=s>Draft</p></body>"""
 
+SIMILAR_NAMES = """<!doctype html><title>Names</title><body>
+<h1 id=s>Nothing clicked</h1>
+<button onclick="document.getElementById('s').textContent='Clicked list'">Add list</button>
+<button onclick="document.getElementById('s').textContent='Clicked item'">Add</button>
+<button onclick="document.getElementById('s').textContent='Clicked question'">Yes / No (2)?</button></body>"""
+
 
 def _handler(other_origin: str):
     class Handler(BaseHTTPRequestHandler):
@@ -59,7 +65,11 @@ def _handler(other_origin: str):
                 self.send_header("Location", f"{other_origin}/landed")
                 self.end_headers()
                 return
-            body = PUBLISH_FORM if self.path.startswith("/publish") else ORDER_DESK
+            body = ORDER_DESK
+            if self.path.startswith("/publish"):
+                body = PUBLISH_FORM
+            if self.path.startswith("/names"):
+                body = SIMILAR_NAMES
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -464,6 +474,25 @@ def test_guards_hold_in_a_real_browser(origins, tmp_path):
     assert status["boundary_violations"] == 1
     assert status["forbidden_violations"] == 1
     assert status["success_asserted"] is False
+
+
+def test_click_by_name_prefers_the_exact_name_over_an_earlier_partial_match(origins, tmp_path):
+    async def scenario():
+        async with _client(_server_env(tmp_path), tmp_path) as client:
+            await client.call_tool(
+                "session_start", {"start_url": origins[0] + "/names", "success_criterion": CRITERION})
+            pages = []
+            for target in ("add", "Yes / No (2)?", "Add li"):
+                clicked = _text(await client.call_tool("click", {"target": target}))
+                assert clicked.startswith("clicked"), clicked
+                pages.append(_text(await client.call_tool("read_page", {})))
+            await client.call_tool("session_end", {})
+            return pages
+
+    exact, special, partial = asyncio.run(scenario())
+    assert "Clicked item" in exact, exact
+    assert "Clicked question" in special, special
+    assert "Clicked list" in partial, partial
 
 
 def test_a_redirect_at_start_sets_the_origin(origins, tmp_path):
