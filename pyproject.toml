@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "knarr"
-version = "0.1.0"
+version = "0.1.1"
 description = "An MCP server that lets an AI agent work through a website toward a goal with guarded browser tools: writes blocked, origin pinned, destructive clicks refused."
 readme = "README.md"
 license = "Apache-2.0"
