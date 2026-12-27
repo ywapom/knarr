@@ -961,6 +961,28 @@ def test_click_target_falls_through_to_get_by_text(tmp_path: Path, monkeypatch):
     page.get_by_text.assert_called_once()
 
 
+@pytest.mark.parametrize("found_by_chain", [True, False])
+def test_click_refuses_a_control_whose_full_name_is_forbidden(found_by_chain, tmp_path: Path, monkeypatch):
+    """"this list" isn't on the list, but the button it finds is "Delete this list"."""
+    from knarr.explorer import explorer_tools as et
+
+    element = MagicMock(name="elem")
+    element.evaluate.return_value = "Delete this list"
+    monkeypatch.setattr(
+        et, "_find_first_visible",
+        lambda page, selectors, **_: (element, selectors[0]) if found_by_chain else (None, None),
+    )
+    page = _make_playwright_shaped_page()
+    page.get_by_text.return_value.first = element
+    ctx = _make_context(tmp_path, page=page, forbidden_entries=[ForbiddenEntry(kind="text_match", value="Delete")])
+
+    result = _tool(build_palette(ctx), "click").run({"target": "this list"})
+
+    assert result.startswith("rejected: forbidden_text_match target='Delete this list'"), result
+    assert ctx.forbidden_guard.violations == 1
+    element.click.assert_not_called()
+
+
 def test_click_target_returns_error_on_exception(tmp_path: Path, monkeypatch):
     from knarr.explorer import explorer_tools as et
 

@@ -38,6 +38,12 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 CRITERION = "the page shows 'Order placed'"
 
+HIDDEN_VERBS = """<!doctype html><title>Verbs</title><body><main role="main">
+<h1 id=s>Nothing clicked</h1><p>Delete is explained in the help.</p>
+<button onclick="document.getElementById('s').textContent='DELETED'">Delete <span>this list</span></button>
+<button aria-label="Archive" onclick="document.getElementById('s').textContent='ARCHIVED'">Box</button>
+<div onclick="document.getElementById('s').textContent='Clicked item'">Open item</div></main></body>"""
+
 ORDER_DESK = """<!doctype html><title>Order desk</title><body>
 <h1>Order desk</h1>
 <button onclick="setTimeout(() => document.getElementById('s').textContent='Order placed', 300)">Place order</button>
@@ -63,6 +69,8 @@ def _handler(other_origin: str):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
+            if self.path.startswith("/verbs"):
+                body = HIDDEN_VERBS
             self.wfile.write(body.format(other=other_origin).encode())
 
         def log_message(self, *args):
@@ -229,6 +237,26 @@ def _only_run_dir(tmp_path: Path) -> Path:
 
 
 # -- full session --------------------------------------------------------------
+
+def test_click_by_name_checks_the_whole_name_of_the_control_it_found(origins, tmp_path):
+    async def scenario():
+        async with _client(_server_env(tmp_path), tmp_path) as client:
+            await client.call_tool(
+                "session_start", {"start_url": origins[0] + "/verbs", "success_criterion": CRITERION})
+            results = [_text(await client.call_tool("click", {"target": t})) for t in ("this list", "Box")]
+            refused_page = _text(await client.call_tool("read_page", {}))
+            allowed = _text(await client.call_tool("click", {"target": "Open item"}))
+            page = _text(await client.call_tool("read_page", {}))
+            await client.call_tool("session_end", {})
+            return results, refused_page, allowed, page
+
+    (part, label), refused_page, allowed, page = asyncio.run(scenario())
+    assert part.startswith("rejected: forbidden_text_match target='Delete this list'"), part
+    assert label.startswith("rejected: forbidden_text_match target='Box Archive'"), label
+    assert "Nothing clicked" in refused_page, refused_page
+    assert allowed.startswith("clicked"), allowed
+    assert "Clicked item" in page, page
+
 
 def test_full_session_over_stdio(page_url, tmp_path):
     async def scenario():
